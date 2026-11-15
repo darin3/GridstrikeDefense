@@ -380,13 +380,15 @@ export function drawType2(gfx, w, c, pulseC, elapsed, recoil) {
   gfx.strokeCircle(-w * 0.1, 0, w * 0.12);
 }
 
-export function drawType3(gfx, w, c, pulseC, elapsed, recoil) {
+export function drawType3(gfx, w, c, pulseC, elapsed, recoil, cdRatio, recoilTop, recoilBottom) {
   const hex = colorToHex(c);
   const phex = colorToHex(pulseC);
   const darkArmor = Phaser.Display.Color.GetColor(40, 40, 40);
   const armorHex = Phaser.Display.Color.GetColor(225, 225, 225);
   const t = elapsed || 0;
   const rOff = (recoil || 0) * w * 0.15;
+  const rTop = (recoilTop != null ? recoilTop : (recoil || 0)) * w * 0.15;
+  const rBot = (recoilBottom != null ? recoilBottom : (recoil || 0)) * w * 0.15;
   gfx.clear();
 
   // Main Hull
@@ -423,23 +425,23 @@ export function drawType3(gfx, w, c, pulseC, elapsed, recoil) {
   // Twin Cannons (Dark armor with white accent stripes)
   // Top Cannon
   gfx.fillStyle(darkArmor, 1);
-  gfx.fillRect(w * 0.1 - rOff, -w * 0.4, w * 0.5, w * 0.18);
+  gfx.fillRect(w * 0.1 - rTop, -w * 0.4, w * 0.5, w * 0.18);
   gfx.lineStyle(1.5, armorHex, 0.6);
-  gfx.strokeRect(w * 0.1 - rOff, -w * 0.4, w * 0.5, w * 0.18);
+  gfx.strokeRect(w * 0.1 - rTop, -w * 0.4, w * 0.5, w * 0.18);
 
   // Top Cannon glow/opening
   gfx.fillStyle(phex, 0.8);
-  gfx.fillRect(w * 0.48 - rOff, -w * 0.37, w * 0.12, w * 0.12);
+  gfx.fillRect(w * 0.48 - rTop, -w * 0.37, w * 0.12, w * 0.12);
 
   // Bottom Cannon
   gfx.fillStyle(darkArmor, 1);
-  gfx.fillRect(w * 0.1 - rOff, w * 0.22, w * 0.5, w * 0.18);
+  gfx.fillRect(w * 0.1 - rBot, w * 0.22, w * 0.5, w * 0.18);
   gfx.lineStyle(1.5, armorHex, 0.6);
-  gfx.strokeRect(w * 0.1 - rOff, w * 0.22, w * 0.5, w * 0.18);
+  gfx.strokeRect(w * 0.1 - rBot, w * 0.22, w * 0.5, w * 0.18);
 
   // Bottom Cannon glow/opening
   gfx.fillStyle(phex, 0.8);
-  gfx.fillRect(w * 0.48 - rOff, w * 0.25, w * 0.12, w * 0.12);
+  gfx.fillRect(w * 0.48 - rBot, w * 0.25, w * 0.12, w * 0.12);
 
   // Central Hub (White armor ring with pulsing core)
   gfx.fillStyle(darkArmor, 1);
@@ -4189,6 +4191,29 @@ export function drawBulletSlug(gfx, bw, bh, c) {
   // White-hot front tip
   gfx.fillStyle(0xffffff, 0.8);
   gfx.fillEllipse(bw * 0.4, 0, bw * 0.4, bh * 0.6);
+}
+
+export function drawBulletLaser(gfx, bw, bh, c) {
+  gfx.clear();
+  const hex = colorToHex(c);
+  const h = Math.max(bh, 2); // minimum visible thickness
+
+  // Widest soft bloom glow
+  gfx.fillStyle(hex, 0.08);
+  gfx.fillRect(-bw * 0.5, -h * 4, bw, h * 8);
+
+  // Medium colored glow
+  gfx.fillStyle(hex, 0.2);
+  gfx.fillRect(-bw * 0.5, -h * 2, bw, h * 4);
+
+  // Bright colored beam
+  gfx.fillStyle(hex, 0.6);
+  gfx.fillRect(-bw * 0.5, -h, bw, h * 2);
+
+  // White-hot core
+  gfx.fillStyle(0xffffff, 0.95);
+  gfx.fillRect(-bw * 0.5, -h * 0.4, bw, h * 0.8);
+
 }
 
 export function drawBulletShadow(gfx, radius, c) {

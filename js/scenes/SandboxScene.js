@@ -166,8 +166,15 @@ export class SandboxScene extends BattleScene {
   handlePointerUp(pointer) {
     if (this.battleEnded) return;
 
-    // If this pointerup selected/deselected in palette, skip
+    // If this pointerup selected/deselected a palette button, skip
     if (this.cardHand.consumeClick()) return;
+
+    // Clicked palette area but not on a button — deselect
+    if (pointer.y > this.arenaScreenH) {
+      this.cardHand.clearSelection();
+      this.deployPreview.hide();
+      return;
+    }
 
     const selType = this.unitPalette.getSelectedType();
     if (selType == null) return;

@@ -22,8 +22,9 @@ export class Drone extends Phaser.GameObjects.Container {
 
     const stats = UNIT_STATS[unitType];
 
-    // Apply upgrade multipliers for player's deployable units
-    const prog = !isEnemy && scene.progression ? scene.progression : null;
+    // Apply upgrade multipliers only in campaign mode (stageIndex >= 0)
+    const isCampaign = scene.stageIndex >= 0;
+    const prog = !isEnemy && isCampaign && scene.progression ? scene.progression : null;
     const hpMult = prog ? prog.getStatMultiplier(unitType, 'hp') : 1;
     const dmgMult = prog ? prog.getStatMultiplier(unitType, 'dmg') : 1;
     const spdMult = prog ? prog.getStatMultiplier(unitType, 'topSpeed') : 1;
@@ -112,14 +113,31 @@ export class Drone extends Phaser.GameObjects.Container {
     this.auraStackDuration = stats.auraStackDuration || 4.0;
     this.auraStackTimer = 0; // Commander's cooldown between applying stacks
 
+    // Buff from Heavy defense aura (stacking system)
+    this.heavyDefenseStacks = []; // each entry is a remaining duration timer (max 3)
+    this.heavyDefenseReduction = 0; // computed from stack count
+
+    // Heavy defense aura
+    this.defenseAuraRadius = stats.defenseAuraRadius ? stats.defenseAuraRadius * W : 0;
+    this.defensePerStack = stats.defensePerStack || 0;
+    this.defenseStackInterval = stats.defenseStackInterval || 0;
+    this.defenseStackDuration = stats.defenseStackDuration || 4.0;
+    this.defenseStackTimer = 0;
+
+    // Heavy self-shield (regenerates after being broken)
+    this.selfShieldAmount = stats.selfShieldAmount || 0;
+    this.selfShieldCooldown = stats.selfShieldCooldown || 0;
+    this.selfShieldTimer = 0; // counts down after shield breaks
+
     // Berserker
     this.berserkThreshold = stats.berserkThreshold || 0;
     this.berserkCdMult = stats.berserkCdMult || 1;
     this.berserkDmgMult = stats.berserkDmgMult || 1;
+    this.berserkShieldUsed = false;
 
     // Vanguard: charge (jousting lancer with AOE path damage + stun)
-    this.chargeTimer = stats.chargeDuration || 0;
-    this.chargeDuration = stats.chargeDuration || 0;
+    this.isVanguard = !!stats.chargeSpeed;
+    this.chargeTimer = this.isVanguard ? Infinity : 0; // runs until past target or wall
     this.chargeSpeedMult = stats.chargeSpeed || 1;
     this.chargeResetOnKill = stats.chargeResetOnKill || false;
     this.chargeShieldAmount = stats.chargeShieldAmount || 0;
@@ -132,14 +150,7 @@ export class Drone extends Phaser.GameObjects.Container {
     this.chargeRechargeTime = stats.chargeRechargeTime || 0;
     this.chargeRechargeTimer = 0;  // counts down after charge ends
     this.isRetreating = false;     // true when pulling back after a charge pass
-    // Grant charge shield on spawn
-    if (this.chargeShieldAmount > 0 && this.chargeTimer > 0) {
-      this.shield = this.chargeShieldAmount;
-      this.shieldMaxHP = this.chargeShieldAmount;
-      this.shieldTimer = this.chargeShieldDuration;
-      this.shieldGraceTimer = 0;
-      this.shieldHit = false;
-    }
+    this.chargeAngle = (isEnemy ? -1 : 1) * SIDE.dir === 1 ? 0 : Math.PI; // default: toward enemy base
 
     // Overcharger: shot counter
     this.shotCount = 0;
@@ -219,6 +230,24 @@ export class Drone extends Phaser.GameObjects.Container {
     this.shieldGraceTimer = 0;  // counts down after first hit
     this.shieldHit = false;     // whether shield has been hit yet
 
+    // Heavy: grant self-shield on spawn (must be after shield defaults)
+    if (this.selfShieldAmount > 0) {
+      this.shield = this.selfShieldAmount;
+      this.shieldMaxHP = this.selfShieldAmount;
+      this.shieldTimer = Infinity;
+      this.shieldGraceTimer = 0;
+      this.shieldHit = false;
+    }
+
+    // Vanguard: grant charge shield on spawn (must be after shield defaults)
+    if (this.chargeShieldAmount > 0 && this.chargeTimer > 0) {
+      this.shield = this.chargeShieldAmount;
+      this.shieldMaxHP = this.chargeShieldAmount;
+      this.shieldTimer = this.chargeShieldDuration;
+      this.shieldGraceTimer = 0;
+      this.shieldHit = false;
+    }
+
     // Stun (any drone can be stunned by Disruptor)
     this.stunTimer = 0;
     this.stunDuration = stats.stunDuration || 0;
@@ -255,6 +284,10 @@ export class Drone extends Phaser.GameObjects.Container {
 
     // Recoil animation (0-1, set to 1 on fire, decays each frame)
     this.recoil = 0;
+    // Twin Cannon per-barrel recoil and barrel toggle
+    this.recoilTop = 0;
+    this.recoilBottom = 0;
+    this._twinBarrel = 0; // 0 = top, 1 = bottom
 
     // Reaver: swipe-through movement state
     this.swipeTimer = 0;
@@ -359,6 +392,11 @@ export class Drone extends Phaser.GameObjects.Container {
 
     this.redraw();
 
+    // Vanguard: acquire target and lock charge direction on spawn
+    if (this.isVanguard) {
+      this.vanguardStartCharge();
+    }
+
     // Spawn scale-in animation
     this.setScale(0);
     scene.tweens.add({
@@ -422,7 +460,7 @@ export class Drone extends Phaser.GameObjects.Container {
     // Reaver uses its own spin angle (fast when sawing, slow when idle)
     const elapsedForDraw = this.contactDamage ? this.smasherSpinAngle : this.elapsed;
     const cdRatio = this.cdTime > 0 ? Math.max(0, this.cooldown / this.cdTime) : 0;
-    drawFn(this.gfx, this.unitW, color, pulseColor, elapsedForDraw, this.recoil, cdRatio);
+    drawFn(this.gfx, this.unitW, color, pulseColor, elapsedForDraw, this.recoil, cdRatio, this.recoilTop, this.recoilBottom);
 
     // Berserker rage glow
     if (isBerserkActive) {
@@ -453,7 +491,12 @@ export class Drone extends Phaser.GameObjects.Container {
       }
     }
 
-    // Shield visual — shown via health bar now (see Healthbar.js)
+    // Heavy self-shield: pulsing ring when shield is active
+    if (this.selfShieldAmount > 0 && this.shield > 0) {
+      const pulse = (Math.sin(this.elapsed * 3) + 1) * 0.5;
+      this.gfx.lineStyle(1.5, 0x88ccff, 0.2 + pulse * 0.15);
+      this.gfx.strokeCircle(0, 0, this.unitW * 0.58);
+    }
 
     // Bone shield (Revenant — subtle tint overlay while shield holds, shown via health bar)
     if (this.boneShield > 0) {
@@ -569,6 +612,8 @@ export class Drone extends Phaser.GameObjects.Container {
 
     // Recoil decay (~0.1s)
     if (this.recoil > 0) this.recoil = Math.max(0, this.recoil - dt * 10);
+    if (this.recoilTop > 0) this.recoilTop = Math.max(0, this.recoilTop - dt * 10);
+    if (this.recoilBottom > 0) this.recoilBottom = Math.max(0, this.recoilBottom - dt * 10);
 
     // Slow debuff: tick all stack timers, remove expired
     if (this.slowStacks.length > 0) {
@@ -608,11 +653,12 @@ export class Drone extends Phaser.GameObjects.Container {
       if (this.chargeAOEDamage > 0 && this.chargeAOEWidthPx > 0) {
         this.updateVanguardChargeAOE(dt);
       }
-      // Charge just ended — impact stun + begin retreat
+      // Charge just ended — begin retreat
       if (this.chargeTimer <= 0) {
-        this.vanguardChargeImpact();
         if (this.chargeRechargeTime > 0) {
           this.isRetreating = true;
+          this.isStealthed = true; // ghost mode — untargetable during retreat
+          this.cooldown = 1;       // suppress any pending shot
           this.chargeRechargeTimer = this.chargeRechargeTime;
         }
       }
@@ -623,6 +669,7 @@ export class Drone extends Phaser.GameObjects.Container {
       this.chargeRechargeTimer -= dt;
       if (this.chargeRechargeTimer <= 0) {
         this.isRetreating = false;
+        this.isStealthed = false; // become targetable again
         this.vanguardStartCharge();
       }
     }
@@ -635,8 +682,8 @@ export class Drone extends Phaser.GameObjects.Container {
       this.smasherSpinAngle += dt * 1.5 * animSpeed; // slow idle spin
     }
 
-    // Ninja dodge charge (builds when not attacking)
-    if (this.dodgeChance > 0) this.dodgeChargeTimer += dt;
+    // Ninja dodge charge (builds between dashes — Ninja-specific)
+    if (this.isDasher && this.dodgeChance > 0) this.dodgeChargeTimer += dt;
 
     // Shield decay + grace timer countdown
     // Phase mark decay
@@ -653,6 +700,19 @@ export class Drone extends Phaser.GameObjects.Container {
         this.shieldTimer = 0;
         this.shieldGraceTimer = 0;
         this.shieldHit = false;
+      }
+    }
+
+    // Heavy self-shield regen: restore shield after cooldown
+    if (this.selfShieldTimer > 0) {
+      this.selfShieldTimer -= dt;
+      if (this.selfShieldTimer <= 0 && this.shield <= 0) {
+        this.shield = this.selfShieldAmount;
+        this.shieldMaxHP = this.selfShieldAmount;
+        this.shieldTimer = Infinity;
+        this.shieldGraceTimer = 0;
+        this.shieldHit = false;
+        this.selfShieldTimer = 0;
       }
     }
 
@@ -744,6 +804,17 @@ export class Drone extends Phaser.GameObjects.Container {
       }
     }
 
+    // Heavy defense buff stacks: tick timers, derive reduction
+    if (this.heavyDefenseStacks.length > 0) {
+      for (let i = this.heavyDefenseStacks.length - 1; i >= 0; i--) {
+        this.heavyDefenseStacks[i] -= dt;
+        if (this.heavyDefenseStacks[i] <= 0) this.heavyDefenseStacks.splice(i, 1);
+      }
+      const stacks = this.heavyDefenseStacks.length;
+      const hStats = UNIT_STATS[UNIT_TYPE.HEAVY];
+      this.heavyDefenseReduction = stacks > 0 ? hStats.defensePerStack * stacks : 0;
+    }
+
     // Stun: skip all actions + spark particles
     if (this.stunTimer > 0) {
       this.stunTimer -= dt;
@@ -762,6 +833,9 @@ export class Drone extends Phaser.GameObjects.Container {
 
     // Commander aura: buff nearby allies
     if (this.auraDmgBonus > 0) this.updateAura(dt);
+
+    // Heavy defense aura: grant defense stacks to nearby allies
+    if (this.defensePerStack > 0) this.updateDefenseAura(dt);
 
     // Warden: grant shields to nearby allies
     if (this.shieldGrantAmount > 0) this.updateShieldAura(dt);
@@ -885,10 +959,20 @@ export class Drone extends Phaser.GameObjects.Container {
         ps.trail(this.x, this.y, { r: 255, g: 200, b: 100 }, 2.5, 0.15);
       }
     }
+    // Vanguard retreat ghost trail (faint blue wisps)
+    if (this.isRetreating && this.isVanguard) {
+      const ps = this.scene.particles;
+      if (ps && Math.random() < 0.3) {
+        ps.trail(this.x, this.y, { r: 100, g: 180, b: 255 }, 2, 0.1);
+      }
+    }
 
     // Visual effects
     if (this.isStealthed) {
       this.gfx.setAlpha(0.2);
+    } else if (this.isRetreating && this.isVanguard) {
+      // Vanguard retreat ghost: semi-transparent + shimmer
+      this.gfx.setAlpha(0.35 + Math.sin(this.elapsed * 8) * 0.1);
     } else if (this.restealthTimer > 0 && this.restealthTimer < 1.5) {
       this.gfx.setAlpha(0.4 + Math.sin(this.elapsed * 15) * 0.2);
     } else if (this.flashTimer > 0) {
@@ -1047,11 +1131,12 @@ export class Drone extends Phaser.GameObjects.Container {
 
   // Shield taunt: if this drone is within an enemy Shield's taunt radius, override target
   applyTaunt() {
-    // Support units, towers, and stealthed ghosts ignore taunt
+    // Support units, towers, stealthed ghosts, and Vanguard mid-charge/retreat ignore taunt
     if (this.unitType === UNIT_TYPE.TOWER
       || this.unitType === UNIT_TYPE.MEDIC || this.unitType === UNIT_TYPE.COMMANDER
       || this.unitType === UNIT_TYPE.WARDEN || this.unitType === UNIT_TYPE.ANCHOR
-      || this.unitType === UNIT_TYPE.ENGINEER || this.isStealthed) return;
+      || this.unitType === UNIT_TYPE.ENGINEER || this.isStealthed
+      || this.chargeTimer > 0 || this.isRetreating) return;
 
     const enemies = this.isEnemy ? this.groups.playerDrones : this.groups.enemyDrones;
     const list = enemies.getChildren();
@@ -1182,8 +1267,9 @@ export class Drone extends Phaser.GameObjects.Container {
       return;
     }
 
-    // No target — stop and mark out of range
-    if (!this.target?.active) {
+    // No target or target went stealth — stop and mark out of range
+    if (!this.target?.active || this.target.isStealthed) {
+      this.target = null;
       this.inRange = false;
       this.body.setVelocity(0, 0);
       return;
@@ -1214,6 +1300,54 @@ export class Drone extends Phaser.GameObjects.Container {
     if (this.isStealthed && this.stealthSpeedMult > 1) speed *= this.stealthSpeedMult;
     const pixelsPerSec = speed * 60;
     let vx = 0, vy = 0;
+
+    // Vanguard charge/retreat: independent of range, takes priority
+    if (this.chargeTimer > 0 && this.isVanguard) {
+      // End charge early if near any arena edge or passed through target
+      const atWall = this.x < W * 0.05 || this.x > W * 0.95
+        || this.y < H * 0.05 || this.y > H * 0.95;
+      let pastTarget = false;
+      if (this.target?.active) {
+        // Dot product of (self - target) onto charge direction
+        const cdx = Math.cos(this.chargeAngle);
+        const cdy = Math.sin(this.chargeAngle);
+        const pastAmount = (this.x - this.target.x) * cdx + (this.y - this.target.y) * cdy;
+        pastTarget = pastAmount > this.target.unitW * 1.5;
+      }
+      if (atWall || pastTarget) {
+        this.chargeTimer = 0;
+        this.isRetreating = true;
+        this.isStealthed = true; // ghost mode — untargetable during retreat
+        this.cooldown = 1;       // suppress any pending shot
+        this.chargeRechargeTimer = this.chargeRechargeTime;
+      } else {
+        // Locked direction, straight line — only fire when target is within weapon range
+        if (this.target?.active) {
+          const tdx = this.target.x - this.x;
+          const tdy = this.target.y - this.y;
+          this.inRange = (tdx * tdx + tdy * tdy) < this.rangeSq;
+        } else {
+          this.inRange = false;
+        }
+        vx = Math.cos(this.chargeAngle) * pixelsPerSec;
+        vy = Math.sin(this.chargeAngle) * pixelsPerSec;
+        this.body.setVelocity(vx, vy);
+        return;
+      }
+    }
+    if (this.isRetreating && this.isVanguard) {
+      // Retreat opposite to charge direction
+      this.inRange = false;
+      vx = -Math.cos(this.chargeAngle) * pixelsPerSec;
+      vy = -Math.sin(this.chargeAngle) * pixelsPerSec;
+      // At edges: zero out the component pushing into the wall
+      if (this.x < W * 0.06 && vx < 0) vx = 0;
+      else if (this.x > W * 0.94 && vx > 0) vx = 0;
+      if (this.y < H * 0.06 && vy < 0) vy = 0;
+      else if (this.y > H * 0.94 && vy > 0) vy = 0;
+      this.body.setVelocity(vx, vy);
+      return;
+    }
 
     if (this.inRange) {
       if (this.isDasher && !this.isDashing && distSq > 0.0001) {
@@ -1293,18 +1427,6 @@ export class Drone extends Phaser.GameObjects.Container {
           vx = ((dx / dist) * 0.8 + perpX * lateralAmt) * pixelsPerSec;
           vy = ((dy / dist) * 0.8 + perpY * lateralAmt) * pixelsPerSec;
         }
-      } else if (this.isRetreating && distSq > 0.0001) {
-        // Vanguard retreat: pull back well past range before holding
-        const retreatDistSq = this.rangeSq * 2.25; // 1.5x range
-        if (distSq > retreatDistSq) {
-          vx = 0;
-          vy = 0;
-        } else {
-          const retreatAngle = Math.atan2(-dy, -dx);
-          const weave = Math.sin((this.chargeRechargeTimer || 0) * 4) * 0.3;
-          vx = Math.cos(retreatAngle + weave) * pixelsPerSec;
-          vy = Math.sin(retreatAngle + weave) * pixelsPerSec;
-        }
       } else if (distSq > this.stopDistSq && distSq > 0.0001) {
         const dist = Math.sqrt(distSq);
         vx = (dx / dist) * pixelsPerSec;
@@ -1341,8 +1463,8 @@ export class Drone extends Phaser.GameObjects.Container {
       }
     }
 
-    // Add jitter velocity
-    if (this.inRange && this.jittering) {
+    // Add jitter velocity (skip during Vanguard charge/retreat for smooth movement)
+    if (this.inRange && this.jittering && !this.chargeTimer && !this.isRetreating) {
       vx += this.jitterDir.x * pixelsPerSec;
       vy += this.jitterDir.y * pixelsPerSec;
     }
@@ -1488,7 +1610,7 @@ export class Drone extends Phaser.GameObjects.Container {
       return;
     }
     // Vanguard: face movement direction during charge/retreat for smooth jousting
-    if ((this.chargeTimer > 0 || this.isRetreating) && this.chargeDuration > 0) {
+    if ((this.chargeTimer > 0 || this.isRetreating) && this.isVanguard) {
       const bvx = this.body?.velocity?.x || 0;
       const bvy = this.body?.velocity?.y || 0;
       if (bvx * bvx + bvy * bvy > 1) {
@@ -1534,6 +1656,9 @@ export class Drone extends Phaser.GameObjects.Container {
     if (this.unitType === UNIT_TYPE.KAMIKAZE || this.unitType === UNIT_TYPE.COMMANDER
       || this.unitType === UNIT_TYPE.REAVER || this.unitType === UNIT_TYPE.WARDEN
       || this.unitType === UNIT_TYPE.ENGINEER) return;
+
+    // Vanguard: no shooting during retreat (ghost mode)
+    if (this.isRetreating) return;
 
     // Turret spin-up: track continuous firing duration
     if (this.spinUpTime > 0) {
@@ -1608,6 +1733,16 @@ export class Drone extends Phaser.GameObjects.Container {
   }
 
   fireBullets() {
+    // Lancer: aim bullets at target, but suppress if already past them
+    if (this.isVanguard && this.target?.active) {
+      const toX = this.target.x - this.x;
+      const toY = this.target.y - this.y;
+      // Dot product with charge direction — negative means target is behind us
+      const dot = toX * Math.cos(this.chargeAngle) + toY * Math.sin(this.chargeAngle);
+      if (dot < 0) return;
+      this.rotation = Math.atan2(toY, toX);
+    }
+
     // Ghost: break stealth on first attack
     if (this.isStealthed) {
       this.isStealthed = false;
@@ -1688,12 +1823,18 @@ export class Drone extends Phaser.GameObjects.Container {
       new Bullet(this.scene, mx + perpX * off, my + perpY * off, this, bulletGroup);
       new Bullet(this.scene, mx - perpX * off, my - perpY * off, this, bulletGroup);
     } else if (this.unitType === UNIT_TYPE.TWIN_CANNON) {
-      // Twin cannon: muzzle at 0.75w forward, barrels at ±0.3w perpendicular
+      // Twin cannon: alternating barrels, muzzle at 0.75w forward, barrels at ±0.3w perpendicular
       const mx = this.x + fwdX * w * 0.75;
       const my = this.y + fwdY * w * 0.75;
       const off = w * 0.3;
-      new Bullet(this.scene, mx + perpX * off, my + perpY * off, this, bulletGroup);
-      new Bullet(this.scene, mx - perpX * off, my - perpY * off, this, bulletGroup);
+      if (this._twinBarrel === 0) {
+        new Bullet(this.scene, mx + perpX * off, my + perpY * off, this, bulletGroup);
+        this.recoilTop = 1;
+      } else {
+        new Bullet(this.scene, mx - perpX * off, my - perpY * off, this, bulletGroup);
+        this.recoilBottom = 1;
+      }
+      this._twinBarrel = 1 - this._twinBarrel;
     } else if (this.unitType === UNIT_TYPE.QUAD) {
       // Quad: 4 barrels in a tight forward-facing pattern
       const mx = this.x + fwdX * w * 0.7;
@@ -1830,8 +1971,8 @@ export class Drone extends Phaser.GameObjects.Container {
       this.spawnBallLightning();
     }
 
-    // Recoil animation
-    this.recoil = 1;
+    // Recoil animation (Twin Cannon uses per-barrel recoil instead)
+    if (this.unitType !== UNIT_TYPE.TWIN_CANNON) this.recoil = 1;
 
     // Muzzle flash particles
     const ps = this.scene.particles;
@@ -2022,7 +2163,8 @@ export class Drone extends Phaser.GameObjects.Container {
 
     for (let i = 0; i < list.length; i++) {
       const other = list[i];
-      if (!other.active || other === this || other.hp >= other.maxHP) continue;
+      if (!other.active || other === this || other.hp >= other.maxHP
+        || other.unitType === UNIT_TYPE.TOWER || other.unitType === UNIT_TYPE.GUARD) continue;
       const dx = center.x - other.x;
       const dy = center.y - other.y;
       if (dx * dx + dy * dy > rSq) continue;
@@ -2312,6 +2454,12 @@ export class Drone extends Phaser.GameObjects.Container {
       if (amount <= 0) return;
     }
 
+    // Heavy defense aura: stackable damage reduction
+    if (this.heavyDefenseReduction > 0) {
+      amount = Math.round(amount * (1 - this.heavyDefenseReduction));
+      if (amount <= 0) return;
+    }
+
     // Anchor tether split: redirect half damage to the Anchor
     if (this.anchoredBy?.active && this.anchoredBy.tetherDamageSplit > 0) {
       const splitAmount = Math.round(amount * this.anchoredBy.tetherDamageSplit);
@@ -2335,10 +2483,11 @@ export class Drone extends Phaser.GameObjects.Container {
       }
     }
 
-    // Ninja dodge (freeze cuts evasion significantly)
+    // Dodge: Ninja ramps between dashes, everyone else uses flat dodgeChance
     if (this.dodgeChance > 0) {
-      let effectiveDodge = Math.min(this.dodgeMax,
-        this.dodgeChance + this.dodgeChargeTimer * 0.1);
+      let effectiveDodge = this.isDasher
+        ? Math.min(this.dodgeMax, this.dodgeChance + this.dodgeChargeTimer * 0.1)
+        : this.dodgeChance;
       if (this.slowStacks.length > 0) {
         effectiveDodge *= (1 - this.slowFactor * 0.8); // freeze cuts up to ~80% of dodge
       }
@@ -2400,6 +2549,17 @@ export class Drone extends Phaser.GameObjects.Container {
         if (this.scene.damageNumbers) {
           this.scene.damageNumbers.spawn(this.x, this.y - this.unitW * 0.5, amount, '#88ccff');
         }
+        if (this.shield <= 0) {
+          // Shield exactly depleted — trigger break effects
+          if (this.scene.particles) this.scene.particles.explode(this.x, this.y, { r: 140, g: 200, b: 255 }, 20, 200, 5, 0.5);
+          if (this.scene.screenFx) this.scene.screenFx.shake(0.002, 80);
+          this.shieldTimer = 0;
+          this.shieldGraceTimer = 0;
+          this.shieldHit = false;
+          if (this.selfShieldAmount > 0) {
+            this.selfShieldTimer = this.selfShieldCooldown;
+          }
+        }
         return;
       }
       if (inGracePeriod) {
@@ -2411,11 +2571,22 @@ export class Drone extends Phaser.GameObjects.Container {
         }
         return;
       }
-      amount -= this.shield;
+      // Shield breaks — absorb the full hit, no overflow damage
+      if (this.scene.particles) this.scene.particles.explode(this.x, this.y, { r: 140, g: 200, b: 255 }, 20, 200, 5, 0.5);
+      if (this.scene.screenFx) this.scene.screenFx.shake(0.002, 80);
       this.shield = 0;
       this.shieldTimer = 0;
       this.shieldGraceTimer = 0;
       this.shieldHit = false;
+      this.flashTimer = 0.08;
+      if (this.scene.damageNumbers) {
+        this.scene.damageNumbers.spawn(this.x, this.y - this.unitW * 0.5, amount, '#88ccff');
+      }
+      // Heavy: start self-shield regen cooldown
+      if (this.selfShieldAmount > 0) {
+        this.selfShieldTimer = this.selfShieldCooldown;
+      }
+      return;
     }
 
     this.hp -= amount;
@@ -2427,6 +2598,20 @@ export class Drone extends Phaser.GameObjects.Container {
       if (this.restealthTime > 0) this.restealthTimer = this.restealthTime;
     } else if (this.restealthTime > 0 && this.restealthTimer > 0 && !this.ghostDisengage) {
       this.restealthTimer = this.restealthTime;
+    }
+
+    // Berserker: rage shield when dropping below threshold (once per life)
+    if (this.berserkThreshold > 0 && !this.berserkShieldUsed && this.hp > 0 &&
+      this.hp / this.maxHP <= this.berserkThreshold && this.shield <= 0) {
+      this.berserkShieldUsed = true;
+      const shieldAmt = Math.round(this.maxHP * 0.25); // 25% of max HP
+      this.shield = shieldAmt;
+      this.shieldMaxHP = shieldAmt;
+      this.shieldTimer = Infinity;
+      this.shieldGraceTimer = 0;
+      this.shieldHit = false;
+      const ps = this.scene.particles;
+      if (ps) ps.explode(this.x, this.y, { r: 255, g: 100, b: 50 }, 8, 80, 2.5, 0.2);
     }
 
     // Ghost panic stealth: emergency vanish at low HP (once per life)
@@ -2442,9 +2627,10 @@ export class Drone extends Phaser.GameObjects.Container {
       if (ps) ps.explode(this.x, this.y, { r: 150, g: 255, b: 255 }, 8, 80, 2, 0.2);
     }
 
-    // Sentinel: reflect damage back to attacker with visible bolt
+    // Sentinel: reflect damage back to attacker and absorb the reflected portion
     if (this.reflectPercent > 0 && attacker?.active) {
       const reflected = Math.round(amount * this.reflectPercent);
+      amount -= reflected; // Sentinel only takes the unreflected portion
       if (reflected > 0) {
         attacker.takeDamage(reflected);
         // Reflect bolt visual
@@ -2541,6 +2727,26 @@ export class Drone extends Phaser.GameObjects.Container {
       const dy = this.y - other.y;
       if (dx * dx + dy * dy <= rSq && other.commanderBuffStacks.length < 3) {
         other.commanderBuffStacks.push(this.auraStackDuration);
+      }
+    }
+  }
+
+  // Heavy: periodically grant defense stacks to nearby allies (max 3 stacks each)
+  updateDefenseAura(dt) {
+    this.defenseStackTimer -= dt;
+    if (this.defenseStackTimer > 0) return;
+    this.defenseStackTimer = this.defenseStackInterval;
+
+    const friendlies = this.isEnemy ? this.groups.enemyDrones : this.groups.playerDrones;
+    const list = friendlies.getChildren();
+    const rSq = this.defenseAuraRadius * this.defenseAuraRadius;
+    for (let i = 0; i < list.length; i++) {
+      const other = list[i];
+      if (!other.active || other === this) continue;
+      const dx = this.x - other.x;
+      const dy = this.y - other.y;
+      if (dx * dx + dy * dy <= rSq && other.heavyDefenseStacks.length < 3) {
+        other.heavyDefenseStacks.push(this.defenseStackDuration);
       }
     }
   }
@@ -3150,12 +3356,22 @@ export class Drone extends Phaser.GameObjects.Container {
         other.takeDamage(dmg, this);
         if (!this.active) break;
 
+        // Stun on pass-through
+        if (this.chargeStunDuration > 0) {
+          other.stunTimer = this.chargeStunDuration;
+        }
+
         const isBase = other.unitType === UNIT_TYPE.TOWER || other.unitType === UNIT_TYPE.GUARD;
         if (!this.isEnemy && scene.onDamageDealt) scene.onDamageDealt(dmg, isBase);
         if (this.isEnemy && scene.onDamageTaken) scene.onDamageTaken(dmg, isBase);
 
+        // Impact ring on each enemy hit
         const ps = scene.particles;
-        if (ps) ps.explode(other.x, other.y, { r: 255, g: 200, b: 100 }, 4, 80, 2, 0.15);
+        if (ps) {
+          ps.explode(other.x, other.y, { r: 255, g: 200, b: 100 }, 6, 100, 2.5, 0.2);
+          ps.ring(other.x, other.y, { r: 255, g: 200, b: 100 }, this.chargeStunRadiusPx * 0.4, 12, 0.4);
+        }
+        if (scene.screenFx) scene.screenFx.shake(0.002, 80);
 
         if (other.hp <= 0 && other.active) {
           if (other.isEnemy && scene.onEnemyKilled) scene.onEnemyKilled(other.unitType, this.unitType);
@@ -3167,34 +3383,16 @@ export class Drone extends Phaser.GameObjects.Container {
     }
   }
 
-  // Vanguard: AOE stun at destination when charge ends
-  vanguardChargeImpact() {
-    if (this.chargeStunRadiusPx <= 0) return;
-    const enemies = this.isEnemy ? this.groups.playerDrones : this.groups.enemyDrones;
-    const list = enemies.getChildren();
-    const rSq = this.chargeStunRadiusPx * this.chargeStunRadiusPx;
-
-    for (let i = 0; i < list.length; i++) {
-      const other = list[i];
-      if (!other.active) continue;
-      const dx = other.x - this.x;
-      const dy = other.y - this.y;
-      if (dx * dx + dy * dy <= rSq) {
-        other.stunTimer = this.chargeStunDuration;
-      }
-    }
-
-    // Shockwave ring visual
-    const ps = this.scene.particles;
-    if (ps) ps.ring(this.x, this.y, { r: 255, g: 200, b: 100 }, this.chargeStunRadiusPx * 0.4, 12, 0.4);
-    if (this.scene.screenFx) this.scene.screenFx.shake(0.002, 80);
-  }
 
   // Vanguard: begin a new charge pass
   vanguardStartCharge() {
+    // Always pick the nearest target for a fresh charge
+    this.findTarget();
     if (!this.target?.active) return;
-    this.chargeTimer = this.chargeDuration;
+    this.chargeTimer = Infinity; // runs until past target or wall
     this.chargeAOEHitTargets.clear();
+    // Lock charge direction — commit to a straight line, don't chase
+    this.chargeAngle = Math.atan2(this.target.y - this.y, this.target.x - this.x);
     // Grant charge shield
     if (this.chargeShieldAmount > 0) {
       this.shield = this.chargeShieldAmount;
@@ -3222,6 +3420,8 @@ export class Drone extends Phaser.GameObjects.Container {
       const dy = this.y - other.y;
       if (dx * dx + dy * dy <= rSq) {
         const shieldAmt = this.buffedDmgMult > 1 ? Math.round(this.shieldGrantAmount * this.buffedDmgMult) : this.shieldGrantAmount;
+        // Don't overwrite a larger existing shield (e.g. Heavy's self-shield)
+        if (other.shield >= shieldAmt) continue;
         other.shield = shieldAmt;
         other.shieldMaxHP = shieldAmt;
         other.shieldTimer = 8.0;

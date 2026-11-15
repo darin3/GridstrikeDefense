@@ -44,7 +44,7 @@ export const UNIT_ROLES = {
   [UNIT_TYPE.GHOST]: 'Stealth assassin, hunts squishies, 2.5x backstab',
   [UNIT_TYPE.COMMANDER]: 'Spawns soldiers, buffs ally damage + fire rate',
   [UNIT_TYPE.BOMBER]: 'Fires salvos of 3 homing missiles + shrapnel',
-  [UNIT_TYPE.VANGUARD]: 'Jousting lancer, piercing beam, charge loop',
+  [UNIT_TYPE.VANGUARD]: 'Jousting lancer, piercing laser, charge + ghost retreat',
   [UNIT_TYPE.SENTINEL]: 'Taunts nearby foes, reflects 35% damage back',
   [UNIT_TYPE.OVERCHARGER]: 'Dual barrels, every 4th shot piercing plasma bolt',
   [UNIT_TYPE.VAMPIRE]: 'Seeking drain bolts hit all in range, 50% lifesteal',
@@ -247,27 +247,33 @@ export const UNIT_STATS = {
     critChance: 0.1,
     critMult: 1.5,
     dodgeChance: 0.08,
-    dodgeMax: 0.16,
   },
-  [UNIT_TYPE.HEAVY]: { // Heavy drone — frontline brawler, massive HP, short range, punishes close fights
+  [UNIT_TYPE.HEAVY]: { // Heavy drone — frontline brawler, massive HP, short range, defense aura + self-shield
     topSpeed: 1 / 900,
     size: 1 / 25,
     range: 1 / 5.5,
-    stopDistFactor: 0.35,
+    stopDistFactor: 0.6,
     cdTime: 0.9,
     hp: 340,
-    dmg: 28,
+    dmg: 22,
+    defenseAuraRadius: 1 / 6,
+    defensePerStack: 0.15,
+    defenseStackInterval: 5.0,
+    defenseStackDuration: 15.0,
+    selfShieldAmount: 40,
+    selfShieldCooldown: 8.0,
   },
-  [UNIT_TYPE.TWIN_CANNON]: { // Twin cannon — fast sustained DPS, stronger per-bullet
+  [UNIT_TYPE.TWIN_CANNON]: { // Twin cannon — fast sustained DPS, alternating barrels
     topSpeed: 1 / 850,
     size: 1 / 38,
     range: 1 / 4.5,
     stopDistFactor: 0.5,
-    cdTime: 0.7,
+    cdTime: 0.2,
     hp: 170,
-    dmg: 14,
+    dmg: 8,
     critChance: 0.15,
     critMult: 1.8,
+    dodgeChance: 0.05,
   },
   [UNIT_TYPE.KAMIKAZE]: { // Kamikaze — suicide bomber, AOE blast with falloff
     topSpeed: 1 / 450, // Slightly faster
@@ -278,8 +284,7 @@ export const UNIT_STATS = {
     hp: 60,
     dmg: 120,
     blastRadius: 1 / 12,  // AOE splash radius (fraction of W)
-    dodgeChance: 0.25,    // Much more slippery
-    dodgeMax: 0.5,
+    dodgeChance: 0.30,    // Must survive the approach
   },
   [UNIT_TYPE.SNIPER]: { // Sniper — devastating per-shot, faster fire, slightly more survivable
     topSpeed: 1 / 900,
@@ -291,6 +296,7 @@ export const UNIT_STATS = {
     dmg: 70,
     predictive: true,
     keepDistance: true,
+    dodgeChance: 0.03,
   },
   [UNIT_TYPE.SHIELD]: { // Shield — tanky wall with taunt, forces nearby enemies to attack it
     topSpeed: 1 / 800,
@@ -314,6 +320,7 @@ export const UNIT_STATS = {
     burstHealInterval: 6,   // seconds between AOE heal bursts
     burstHealPercent: 4,    // % of each ally's max HP healed
     burstHealRadius: 1 / 4, // radius of AOE burst (centered on heal target)
+    dodgeChance: 0.06,
   },
   [UNIT_TYPE.SPAWNER]: { // Spawner — slow investment unit, compounds value if protected
     topSpeed: 1 / 900,
@@ -333,7 +340,7 @@ export const UNIT_STATS = {
     range: 1 / 2.8,
     stopDistFactor: 0.7,
     cdTime: 1.9,
-    hp: 140,
+    hp: 200,
     dmg: 50,
     aoeRadius: 1 / 10,
     predictive: true,
@@ -347,8 +354,7 @@ export const UNIT_STATS = {
     cdTime: 0.35,
     hp: 110,
     dmg: 15,
-    dodgeChance: 0.2,
-    dodgeMax: 0.45,
+    dodgeChance: 0.25,
     critChance: 0.12,
     critMult: 1.5,
   },
@@ -374,22 +380,22 @@ export const UNIT_STATS = {
     predictive: true,
     multiTarget: true,
     multiTargetMax: 3, // hits up to 3 enemies per volley
+    dodgeChance: 0.06,
   },
   [UNIT_TYPE.BERSERKER]: { // Berserker — ramping DPS, attacks faster + harder below 50% HP
     topSpeed: 1 / 700,
     size: 1 / 40,
-    range: 1 / 4.5,
+    range: 1 / 9,
     stopDistFactor: 0.35,
     cdTime: 0.6,
     hp: 130,
     dmg: 18,
     berserkThreshold: 0.5,
     berserkCdMult: 0.67,
-    berserkDmgMult: 1.5,
+    berserkDmgMult: 2.0,
     critChance: 0.1,
     critMult: 1.5,
-    dodgeChance: 0.12,
-    dodgeMax: 0.25,
+    dodgeChance: 0.20,
   },
   [UNIT_TYPE.TESLA]: { // Tesla — electric orb shots with mini zap splash; every 3rd shot also launches ball lightning
     topSpeed: 1 / 850,
@@ -422,8 +428,7 @@ export const UNIT_STATS = {
     backstabMult: 2.5,
     stealthSpeedMult: 1.5,
     panicStealthHP: 0.25, // emergency stealth below 25% HP
-    dodgeChance: 0.15,
-    dodgeMax: 0.35,
+    dodgeChance: 0.25,
   },
   [UNIT_TYPE.COMMANDER]: { // Commander — mini-general, spawns soldiers + buffs nearby allies (dmg + fire rate)
     topSpeed: 1 / 900,
@@ -436,8 +441,8 @@ export const UNIT_STATS = {
     auraRadius: 1 / 5,
     auraDmgBonus: 0.20,      // per stack (3 stacks max = +60% dmg)
     auraCdReduction: 0.10,   // per stack (3 stacks max = 30% faster fire rate)
-    auraStackInterval: 1.5,  // seconds between gaining stacks
-    auraStackDuration: 4.0,  // each stack lasts 4s independently
+    auraStackInterval: 5.0,  // seconds between gaining stacks
+    auraStackDuration: 15.0, // each stack lasts 15s independently
     spawnInterval: 4.5,
     spawnType: UNIT_TYPE.ESCORT,
     maxChildren: 2,
@@ -449,33 +454,29 @@ export const UNIT_STATS = {
     stopDistFactor: 0.6,
     cdTime: 1.3,
     hp: 145,
-    dmg: 22,
+    dmg: 18,
     targetsBack: true,
     predictive: true,
     salvoCount: 3,
     dodgeChance: 0.10,
-    dodgeMax: 0.18,
   },
-  [UNIT_TYPE.VANGUARD]: { // Vanguard — jousting lancer, charges through enemies then retreats to recharge
+  [UNIT_TYPE.VANGUARD]: { // Lancer — jousting charger, charges through enemies then ghost retreats
     topSpeed: 1 / 700,
     size: 1 / 48,
-    range: 1 / 4.5,
+    range: 1 / 3.8,
     stopDistFactor: 0.3,
-    cdTime: 0.7,
-    hp: 140,
-    dmg: 22,
-    chargeSpeed: 3,
-    chargeDuration: 1.8,
-    chargeRechargeTime: 3.0,  // seconds to recharge after charge ends
+    cdTime: 0.15,
+    hp: 70,
+    dmg: 6,
+    chargeSpeed: 2,
+    chargeRechargeTime: 5.0,  // seconds to retreat before next charge
     chargeResetOnKill: true,
-    chargeShieldAmount: 40,
+    chargeShieldAmount: 25,
     chargeShieldDuration: 2.0,
     chargeStunRadius: 1 / 10,
     chargeStunDuration: 0.6,
     chargeAOEDamage: 25,
     chargeAOEWidth: 1 / 20,
-    dodgeChance: 0.10,
-    dodgeMax: 0.20,
   },
   [UNIT_TYPE.SENTINEL]: { // Sentinel — reactive tank, reflects 35% damage with visible bolt
     topSpeed: 1 / 850,
@@ -485,7 +486,7 @@ export const UNIT_STATS = {
     cdTime: 0.8,
     hp: 280,
     dmg: 12,
-    reflectPercent: 0.35,
+    reflectPercent: 0.30,
     tauntRadius: 1 / 6,
   },
   [UNIT_TYPE.OVERCHARGER]: { // Overcharger — burst rhythm, every 4th shot is a piercing plasma bolt
@@ -498,17 +499,19 @@ export const UNIT_STATS = {
     dmg: 16,
     chargedShotInterval: 4,
     chargedShotMult: 3,
+    dodgeChance: 0.08,
   },
   [UNIT_TYPE.VAMPIRE]: { // Vampire — multi-target, fires at ALL enemies in range, lifesteal sustains
     topSpeed: 1 / 750,
     size: 1 / 38,
     range: 1 / 4,
     stopDistFactor: 0.45,
-    cdTime: 0.9,
+    cdTime: 0.4,
     hp: 200,
-    dmg: 14,
+    dmg: 8,
     lifestealPercent: 0.50,
     multiTarget: true,
+    dodgeChance: 0.12,
   },
   [UNIT_TYPE.NINJA]: { // Ninja — elite dodger, dash-through attack
     topSpeed: 1 / 550,
@@ -518,8 +521,8 @@ export const UNIT_STATS = {
     cdTime: 1.5,
     hp: 100,
     dmg: 45,
-    dodgeChance: 0.4,
-    dodgeMax: 0.85,
+    dodgeChance: 0.5,
+    dodgeMax: 0.65,
     isDasher: true,
   },
   [UNIT_TYPE.REAVER]: { // Reaver — buzzsaw, rapid contact damage
@@ -566,6 +569,7 @@ export const UNIT_STATS = {
     dmg: 7,
     critChance: 0.08,
     critMult: 1.5,
+    dodgeChance: 0.08,
   },
   [UNIT_TYPE.DISRUPTOR]: { // Disruptor — stun support, shots temporarily stun enemies
     topSpeed: 1 / 850,
@@ -576,6 +580,7 @@ export const UNIT_STATS = {
     hp: 170,
     dmg: 12,
     stunDuration: 1.2,
+    dodgeChance: 0.05,
   },
   [UNIT_TYPE.TURRET]: { // Turret — stationary defense, spins up fire rate over time
     topSpeed: 0,
@@ -613,6 +618,7 @@ export const UNIT_STATS = {
     dmg: 120,
     keepDistance: true,
     predictive: true,
+    dodgeChance: 0.05,
   },
   [UNIT_TYPE.POISON]: { // Poison — toxic sprayer, DOT that spreads between enemies
     topSpeed: 1 / 800,
@@ -622,9 +628,9 @@ export const UNIT_STATS = {
     cdTime: 1.2,
     hp: 140,
     dmg: 6,
-    poisonDPS: 10,       // damage per second while poisoned
     poisonDuration: 8,   // seconds
     poisonSpread: true,  // spreads on contact with allies
+    dodgeChance: 0.05,
   },
   [UNIT_TYPE.SPIKE]: { // Spike — fast mover, weaves to lay damaging spike minefields
     topSpeed: 1 / 550,
@@ -649,7 +655,6 @@ export const UNIT_STATS = {
     dmg: 16,
     boneShield: 90,           // bone armor HP pool — absorbs damage until broken
     dodgeChance: 0.06,
-    dodgeMax: 0.12,
     splitType: UNIT_TYPE.MINI_REVENANT,
     splitDelay: 5,            // seconds as bone pile before rising
   },
@@ -662,8 +667,7 @@ export const UNIT_STATS = {
     hp: 90,
     dmg: 10,
     boneShield: 40,           // lighter bone armor HP pool
-    dodgeChance: 0.12,
-    dodgeMax: 0.25,
+    dodgeChance: 0.16,
   },
   [UNIT_TYPE.ESCORT]: { // Escort (spawned by Commander) — sleeker, slightly more range than mini drone
     topSpeed: 1 / 550,
@@ -704,6 +708,7 @@ export const UNIT_STATS = {
     defenseAuraReduction: 0.32,
     repairAmount: 25,     // HP healed per batch
     repairInterval: 5,    // seconds between self-repair ticks
+    elixirBoost: 0.15,   // +15% elixir regen per active Engineer
   },
   [UNIT_TYPE.MINI_TURRET]: { // Mini-Turret (spawned by Engineer, not deployable)
     topSpeed: 0,
@@ -723,8 +728,7 @@ export const UNIT_STATS = {
     cdTime: 0.5,
     hp: 120,
     dmg: 18,
-    dodgeChance: 0.18,
-    dodgeMax: 0.4,
+    dodgeChance: 0.28,
     teleportInterval: 3.5,
     teleportRange: 1 / 6,
     teleportInvulnTime: 0.6,    // covers vanish (350ms) + pop-in (120ms) + margin
@@ -742,7 +746,7 @@ export const BULLET_STATS = {
   [UNIT_TYPE.GUARD]: { topSpeed: 1 / 90, size: 1 / 230 },
   [UNIT_TYPE.STRIKER]: { topSpeed: 1 / 160, size: 1 / 200 },
   [UNIT_TYPE.HEAVY]: { topSpeed: 1 / 180, sizeW: 1 / 80, sizeH: 1 / 130 },
-  [UNIT_TYPE.TWIN_CANNON]: { topSpeed: 1 / 150, size: 1 / 250 },
+  [UNIT_TYPE.TWIN_CANNON]: { topSpeed: 1 / 150, size: 1 / 250, piercing: true, pierceCount: 2 },
   [UNIT_TYPE.KAMIKAZE]: { topSpeed: 0, size: 1 / 12 },
   [UNIT_TYPE.SHIELD]: { topSpeed: 1 / 200, size: 1 / 150, piercing: true, lifetime: 0.6 },  // Shield — slow arc, pierces enemies
   [UNIT_TYPE.SNIPER]: { topSpeed: 1 / 100, size: 1 / 180 },  // Sniper — fast, small bullet
@@ -757,7 +761,7 @@ export const BULLET_STATS = {
   [UNIT_TYPE.TESLA]: { topSpeed: 1 / 140, size: 1 / 180 },  // Tesla — electric orb bullets with mini zap splash
   [UNIT_TYPE.GHOST]: { topSpeed: 1 / 140, size: 1 / 280 },  // Ghost — small twin bullets
   [UNIT_TYPE.BOMBER]: { topSpeed: 1 / 170, size: 1 / 190, homing: true, homingTurnRate: 3.5, homingAccel: 1.8, homingLifetime: 2.5 },  // Bomber — homing missiles
-  [UNIT_TYPE.VANGUARD]: { topSpeed: 1 / 80, sizeW: 1 / 100, sizeH: 1 / 350, piercing: true, pierceCount: 3, lifetime: 0.4 },  // Vanguard — fast piercing lance beam
+  [UNIT_TYPE.VANGUARD]: { topSpeed: 1 / 40, sizeW: 1 / 80, sizeH: 1 / 900, piercing: true, pierceCount: 3, lifetime: 0.3 },  // Lancer — short rapid laser bolts
   [UNIT_TYPE.SENTINEL]: { topSpeed: 1 / 170, size: 1 / 200 },  // Sentinel
   [UNIT_TYPE.OVERCHARGER]: { topSpeed: 1 / 150, size: 1 / 200 },  // Overcharger
   [UNIT_TYPE.VAMPIRE]: { topSpeed: 1 / 150, size: 1 / 200, homing: true, homingTurnRate: 2.5, homingAccel: 2.5, homingLifetime: 1.5 },  // Vampire — seeking drain bolts
@@ -811,11 +815,11 @@ export const CARDS = {
   [UNIT_TYPE.TESLA]: { name: 'Tesla', cost: 4, maxCopies: 2 },
   [UNIT_TYPE.GHOST]: { name: 'Ghost', cost: 4, maxCopies: 2 },
   [UNIT_TYPE.COMMANDER]: { name: 'Commander', cost: 4, maxCopies: 2 },
-  [UNIT_TYPE.BOMBER]: { name: 'Bomber', cost: 3, maxCopies: 2 },
-  [UNIT_TYPE.VANGUARD]: { name: 'Vanguard', cost: 3, maxCopies: 2 },
+  [UNIT_TYPE.BOMBER]: { name: 'Bomber', cost: 4, maxCopies: 2 },
+  [UNIT_TYPE.VANGUARD]: { name: 'Lancer', cost: 4, maxCopies: 2 },
   [UNIT_TYPE.SENTINEL]: { name: 'Sentinel', cost: 3, maxCopies: 2 },
   [UNIT_TYPE.OVERCHARGER]: { name: 'Overcharger', cost: 4, maxCopies: 2 },
-  [UNIT_TYPE.VAMPIRE]: { name: 'Vampire', cost: 4, maxCopies: 2 },
+  [UNIT_TYPE.VAMPIRE]: { name: 'Vampire', cost: 3, maxCopies: 2 },
   [UNIT_TYPE.NINJA]: { name: 'Ninja', cost: 4, maxCopies: 2 },
   [UNIT_TYPE.REAVER]: { name: 'Reaver', cost: 3, maxCopies: 2 },
   [UNIT_TYPE.WARDEN]: { name: 'Warden', cost: 4, maxCopies: 2 },

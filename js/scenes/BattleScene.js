@@ -1,4 +1,4 @@
-import { W, H, ARENA, DEPLOY, DEPLOYABLE_TYPES, TEAM_COLORS, UNIT_TYPE, ELIXIR, randomizeSides, SIDE, LAYOUT, teamHex, teamFx, teamZoneHex } from '../constants.js';
+import { W, H, ARENA, DEPLOY, DEPLOYABLE_TYPES, TEAM_COLORS, UNIT_TYPE, UNIT_STATS, ELIXIR, randomizeSides, SIDE, LAYOUT, teamHex, teamFx, teamZoneHex } from '../constants.js';
 import { BaseScene } from './BaseScene.js';
 import { CollisionSystem } from '../systems/CollisionSystem.js';
 import { SpawnSystem } from '../systems/SpawnSystem.js';
@@ -358,16 +358,29 @@ export class BattleScene extends BaseScene {
     const playerDroneDiff = enemyCount - playerCount;
 
     // Elixir boost based on HP gap, modified by drone situation
-    this.playerElixir.comebackMult = this.calcComebackMult(hpGap, playerDroneDiff);
+    let playerComebackMult = this.calcComebackMult(hpGap, playerDroneDiff);
+
+    // Engineer elixir boost: +15% per active Engineer
+    playerComebackMult *= (1 + this.countActiveEngineers(false) * (UNIT_STATS[UNIT_TYPE.ENGINEER].elixirBoost || 0));
+
+    this.playerElixir.comebackMult = playerComebackMult;
 
     // Tower desperation: fire rate scales up below 60% tower HP (up to 1.5x)
     const playerTowerHP = pt.hp / pt.maxHP;
     pt.desperationCdMult = playerTowerHP < 0.6 ? Math.max(0.65, playerTowerHP / 0.6) : 1.0;
 
-    // AI gets the same treatment
+    // AI gets the same treatment, scaled down in early campaign stages
     const aiHpGap = playerBase - enemyBase;
     const aiDroneDiff = playerCount - enemyCount;
-    this.ai.elixir.comebackMult = this.calcComebackMult(aiHpGap, aiDroneDiff);
+    let aiComeback = this.calcComebackMult(aiHpGap, aiDroneDiff);
+    if (this.stageIndex >= 0 && this.stageIndex < 20) {
+      // Stages 0-4: no AI comeback, 5-9: 25%, 10-14: 50%, 15-19: 75%
+      const scale = Math.floor(this.stageIndex / 5) * 0.25;
+      aiComeback = 1 + (aiComeback - 1) * scale;
+    }
+    // Engineer elixir boost for AI too
+    aiComeback *= (1 + this.countActiveEngineers(true) * (UNIT_STATS[UNIT_TYPE.ENGINEER].elixirBoost || 0));
+    this.ai.elixir.comebackMult = aiComeback;
 
     const enemyTowerHP = et.hp / et.maxHP;
     et.desperationCdMult = enemyTowerHP < 0.6 ? Math.max(0.65, enemyTowerHP / 0.6) : 1.0;
@@ -405,8 +418,21 @@ export class BattleScene extends BaseScene {
       if (!d.active) continue;
       if (d.unitType === UNIT_TYPE.TOWER || d.unitType === UNIT_TYPE.GUARD
         || d.unitType === UNIT_TYPE.MINI_DRONE || d.unitType === UNIT_TYPE.MINI_REVENANT
-        || d.unitType === UNIT_TYPE.MINI_TURRET || d.unitType === UNIT_TYPE.ESCORT) continue;
+        || d.unitType === UNIT_TYPE.MINI_TURRET || d.unitType === UNIT_TYPE.ESCORT
+        || d.unitType === UNIT_TYPE.ENGINEER) continue;
       count++;
+    }
+    return count;
+  }
+
+  // Count active Engineers on a side
+  countActiveEngineers(isEnemy) {
+    const group = isEnemy ? this.groups.enemyDrones : this.groups.playerDrones;
+    const children = group.getChildren();
+    let count = 0;
+    for (let i = 0; i < children.length; i++) {
+      const d = children[i];
+      if (d.active && d.unitType === UNIT_TYPE.ENGINEER) count++;
     }
     return count;
   }

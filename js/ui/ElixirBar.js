@@ -159,7 +159,7 @@ export class ElixirBar {
     if (rm !== this._lastRateMult) {
       this._lastRateMult = rm;
       if (rm > 1.05) {
-        const display = `x${rm.toFixed(1)}`;
+        const display = `x${rm.toFixed(2)}`;
         this.rateText.setText(display);
         this.rateText.setAlpha(1);
         // Color: green for moderate boost, yellow/orange for strong

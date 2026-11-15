@@ -1,5 +1,5 @@
 import { W, H, BULLET_STATS, BULLET_BRIGHTNESS, UNIT_TYPE, UNIT_STATS, teamFx } from '../constants.js';
-import { drawBulletCircle, drawBulletRect, drawBulletExplosion, drawBulletArc, drawBulletShadow, drawBulletOrb, drawBulletSlug } from '../utils/drawing.js';
+import { drawBulletCircle, drawBulletRect, drawBulletExplosion, drawBulletArc, drawBulletShadow, drawBulletOrb, drawBulletSlug, drawBulletLaser } from '../utils/drawing.js';
 
 export class Bullet extends Phaser.GameObjects.Container {
   /**
@@ -182,6 +182,8 @@ export class Bullet extends Phaser.GameObjects.Container {
         drawBulletShadow(this.gfx, this.bw, this.bulletColor);
         break;
       case UNIT_TYPE.VANGUARD:
+        drawBulletLaser(this.gfx, this.bw, this.bh, this.bulletColor);
+        break;
       case UNIT_TYPE.COLOSSUS:
         drawBulletSlug(this.gfx, this.bw, this.bh, this.bulletColor);
         break;
@@ -281,6 +283,9 @@ export class Bullet extends Phaser.GameObjects.Container {
             { r: 60, g: 20, b: 100 }, size * 0.6, 0.2);
         }
         break;
+      case UNIT_TYPE.VANGUARD:
+        // Laser beam — no circle trail, the beam graphic IS the visual
+        return;
     }
 
     ps.trail(this.x, this.y, this.bulletColor, size, life);

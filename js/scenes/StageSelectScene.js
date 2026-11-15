@@ -83,6 +83,11 @@ export class StageSelectScene extends BaseScene {
       this.scene.start('Title');
     }, { width: 120, height: 44 });
 
+    const backX = W * 0.06;
+    this.upgradeBtn = new AnimatedButton(this, backX + 160, H * 0.95, 'Upgrades', btnColor, () => {
+      this.scene.start('Upgrade');
+    }, { width: 160, height: 44, fontSize: 18 });
+
     // Cheat: type NEXT to beat next stage
     this.cheatBuffer = '';
     this.input.keyboard.on('keydown', (event) => {
@@ -314,8 +319,9 @@ export class StageSelectScene extends BaseScene {
       this.rightArrowBtn.setDisabled(true);
     }
 
-    // Back button
+    // Bottom buttons
     this.backBtn.update(time, delta);
+    this.upgradeBtn.update(time, delta);
     this.cursor.update();
   }
 }

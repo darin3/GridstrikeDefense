@@ -32,6 +32,9 @@ export class CollisionSystem {
     // Phaser group-vs-group overlap doesn't guarantee argument order
     const [bullet, drone] = typeof a.takeDamage === 'function' ? [b, a] : [a, b];
 
+    // Stealthed units can't be hit by bullets
+    if (drone.isStealthed) return;
+
     const attacker = bullet.owner?.active ? bullet.owner : null;
 
     // Piercing bullets: skip targets already hit
@@ -73,7 +76,8 @@ export class CollisionSystem {
       if (bullet.isPoisoning && drone.poisonStackTimers.length < 3) {
         const poisoner = bullet.owner;
         drone.poisonStackTimers.push(poisoner?.poisonDuration || 8);
-        const baseDPS = poisoner?.poisonDPS || 5;
+        // DOT scales with the poisoner's damage stat (includes upgrades + AI bonuses)
+        const baseDPS = poisoner ? Math.round(poisoner.dmg * 1.5) : 5;
         drone.poisonBaseDPS = poisoner?.buffedDmgMult > 1 ? Math.round(baseDPS * poisoner.buffedDmgMult) : baseDPS;
         drone.poisonSource = poisoner;
         drone.poisonCanSpread = poisoner?.poisonSpreads || false;
@@ -259,8 +263,8 @@ export class CollisionSystem {
         this.scene.endBattle(result);
       }
       // Vanguard: reset charge on kill for chain rushes — cancel retreat, fresh shield
-      if (killer?.active && killer.chargeResetOnKill && killer.chargeDuration > 0) {
-        killer.chargeTimer = killer.chargeDuration;
+      if (killer?.active && killer.chargeResetOnKill && killer.isVanguard) {
+        killer.chargeTimer = Infinity;
         killer.isRetreating = false;
         killer.chargeRechargeTimer = 0;
         // Grant fresh charge shield
@@ -302,7 +306,7 @@ export class CollisionSystem {
       let hitAny = false;
       for (let j = 0; j < targets.length; j++) {
         const other = targets[j];
-        if (!other.active) continue;
+        if (!other.active || other.isStealthed) continue;
 
         const dx = smasher.x - other.x;
         const dy = smasher.y - other.y;

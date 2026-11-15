@@ -80,22 +80,18 @@ export class TitleScene extends BaseScene {
     const btnOpts = { width: btnW, height: btnH, depth: 10 };
 
     this.buttons = [
-      new AnimatedButton(this, col1, row1, 'Campaign', btnColor, () => {
-        this.scene.start('StageSelect');
-      }, btnOpts),
-      new AnimatedButton(this, col2, row1, 'Quick Play', btnColor, () => {
+      new AnimatedButton(this, col1, row1, 'Quick Play', btnColor, () => {
         this.scene.start('DeckSelect', { stageIndex: -1 });
       }, btnOpts),
-      new AnimatedButton(this, col1, row2, 'Upgrade', btnColor, () => {
-        this.scene.start('Upgrade');
+      new AnimatedButton(this, col2, row1, 'Campaign', btnColor, () => {
+        this.scene.start('StageSelect');
+      }, btnOpts),
+      new AnimatedButton(this, col1, row2, 'Sandbox', btnColor, () => {
+        this.scene.start('Sandbox');
       }, btnOpts),
       new AnimatedButton(this, col2, row2, 'Guide', btnColor, () => {
         this.scene.start('Help');
       }, btnOpts),
-      // Utility buttons (Corner)
-      new AnimatedButton(this, W - 100, H - 50, 'Sandbox', btnColor, () => {
-        this.scene.start('Sandbox');
-      }, { width: 140, height: 48, depth: 10 }),
     ];
 
     // Cheat codes — type on title screen

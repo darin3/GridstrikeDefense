@@ -166,7 +166,7 @@ export class UpgradeScene extends BaseScene {
     // Back button
     const btnColor = Phaser.Display.Color.GetColor(26, 38, 55);
     this.backBtn = new AnimatedButton(this, W * 0.06, H * 0.95, 'Back', btnColor, () => {
-      this.scene.start('Title');
+      this.scene.start('StageSelect');
     }, { width: 120, height: 44, depth: 10 });
 
     // Reset Upgrades button
